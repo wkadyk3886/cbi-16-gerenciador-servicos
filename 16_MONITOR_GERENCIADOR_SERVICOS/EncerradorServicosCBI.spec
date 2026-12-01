@@ -4,7 +4,7 @@ a = Analysis(
     ['encerrar_servicos_cbi.py'],
     pathex=['.'],
     binaries=[],
-    datas=[('cbi_services_core.py', '.')],
+    datas=[('encerrador_servicos.png', '.'), ('encerrador_servicos.ico', '.'), ('cbi_services_core.py', '.')],
     hiddenimports=['tkinter', 'tkinter.ttk', 'tkinter.messagebox', 'cbi_services_core'],
     hookspath=[],
     hooksconfig={},
@@ -29,4 +29,5 @@ exe = EXE(
     upx_exclude=[],
     runtime_tmpdir=None,
     console=False,
+    icon='encerrador_servicos.ico',
 )

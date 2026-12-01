@@ -17,6 +17,32 @@ import subprocess
 import sys
 import threading
 import tkinter as tk
+
+def _apply_window_icon(win, base_name):
+    import sys
+    roots = [os.path.dirname(os.path.abspath(__file__))]
+    if getattr(sys, "frozen", False):
+        roots.insert(0, getattr(sys, "_MEIPASS", roots[0]))
+        roots.insert(1, os.path.dirname(os.path.abspath(sys.executable)))
+    for root in roots:
+        ico = os.path.join(root, base_name + ".ico")
+        if os.path.isfile(ico):
+            try:
+                win.iconbitmap(ico)
+                break
+            except Exception:
+                pass
+    for root in roots:
+        png = os.path.join(root, base_name + ".png")
+        if os.path.isfile(png):
+            try:
+                img = tk.PhotoImage(file=png)
+                win.iconphoto(True, img)
+                win._cbi_icon_ref = img
+                break
+            except Exception:
+                pass
+
 from tkinter import filedialog, messagebox, ttk
 import webbrowser
 from typing import Any, Dict, List, Optional
@@ -32,6 +58,7 @@ class MonitorServicosApp:
     def __init__(self, root: tk.Tk, auto_interval_sec: int = 3) -> None:
         self.root = root
         self.root.title("CBI Monitor — Monitoramento de Serviços Ativos (Apps 00 a 15)")
+        _apply_window_icon(self.root, "monitor_servicos")
         self.root.geometry("1240x760")
         self.root.minsize(1020, 620)
         self.root.configure(bg="#F1F5F9")
