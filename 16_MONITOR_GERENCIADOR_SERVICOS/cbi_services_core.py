@@ -219,10 +219,10 @@ SERVICE_CATALOG: List[ServiceSpec] = [
         repo_folder="cbi-07-editor-frenometro-l2-netbrake",
         app_subpath=("NetBrake",),
         entry_script="app.py",
-        exe_names=("NetBrake_Editor.exe", "VerificadorNetBrake.exe"),
+        exe_names=("NetBrake_Web_Editor.exe", "NetBrake_Editor.exe", "VerificadorNetBrake.exe"),
         bat_names=("Iniciar_Editor_Web.bat", "Iniciar_NetBrake_Editor.bat"),
         cmd_mode="flask_app",
-        match_tokens=("07_editor_frenometro_l2_netbrake", "cbi-07-editor-frenometro-l2-netbrake", "netbrake_editor.exe", "verificadornetbrake.exe"),
+        match_tokens=("07_editor_frenometro_l2_netbrake", "cbi-07-editor-frenometro-l2-netbrake", "netbrake_web_editor.exe", "netbrake_editor.exe", "verificadornetbrake.exe"),
     ),
     ServiceSpec(
         id="08_gerador_laudos",
@@ -1047,14 +1047,24 @@ def terminate_all_services(
     return summary
 
 
-def start_service(service_id: str, prefer_exe: bool = True, root_dir: Optional[str] = None) -> Dict[str, Any]:
+def start_service(
+    service_id: str,
+    prefer_exe: bool = True,
+    root_dir: Optional[str] = None,
+    extra_args: Optional[List[str]] = None,
+    extra_env_override: Optional[Dict[str, str]] = None,
+) -> Dict[str, Any]:
     root = root_dir or discover_ecosystem_root()
     svc = SERVICE_BY_ID.get(service_id)
     if not svc:
         return {"ok": False, "error": f"Serviço desconhecido: {service_id}"}
 
-    if svc.port and _probe_port_and_http(svc.port)["tcp_open"]:
-        return {"ok": True, "already_running": True, "port_ready": True, "service_id": service_id, "port": svc.port, "message": f"{svc.name} já está ONLINE na porta {svc.port}."}
+    args_list = list(extra_args or [])
+    env_override = dict(extra_env_override or {})
+    effective_port = int(env_override.get("PORT") or svc.port or 0) or None
+
+    if effective_port and _probe_port_and_http(effective_port)["tcp_open"]:
+        return {"ok": True, "already_running": True, "port_ready": True, "service_id": service_id, "port": effective_port, "message": f"{svc.name} já está ONLINE na porta {effective_port}."}
 
     cwd = svc.resolve_cwd(root)
     if not os.path.exists(cwd):
@@ -1062,10 +1072,16 @@ def start_service(service_id: str, prefer_exe: bool = True, root_dir: Optional[s
 
     env = os.environ.copy()
     env["NO_BROWSER"] = "1"
-    if svc.port:
-        env["PORT"] = str(svc.port)
+    if effective_port:
+        env["PORT"] = str(effective_port)
     if svc.extra_env:
         env.update(svc.extra_env)
+    if "--headless" in args_list:
+        env["CBI_AGENT_HEADLESS"] = "1"
+    if "--calc-only" in args_list:
+        env["CBI_CALC_ONLY"] = "1"
+    if env_override:
+        env.update(env_override)
 
     python_bin = "/tmp/venv/bin/python3" if os.path.exists("/tmp/venv/bin/python3") else sys.executable
 
@@ -1075,17 +1091,19 @@ def start_service(service_id: str, prefer_exe: bool = True, root_dir: Optional[s
         for exe_name in svc.exe_names:
             cand_exe = os.path.join(cwd, exe_name)
             if os.path.exists(cand_exe):
-                cmd = [cand_exe]
+                cmd = [cand_exe, *args_list]
                 break
 
     if cmd is None:
         script_path = svc.resolve_script(root)
         if not os.path.exists(script_path):
             return {"ok": False, "error": f"Script principal não encontrado: {script_path}"}
-        if svc.cmd_mode == "flask_app":
-            cmd = [python_bin, "-c", f"from app import app; app.run(host='0.0.0.0', port={svc.port}, debug=False, threaded=True)"]
+        if args_list:
+            cmd = [python_bin, svc.entry_script, *args_list]
+        elif svc.cmd_mode == "flask_app":
+            cmd = [python_bin, "-c", f"from app import app; app.run(host='0.0.0.0', port={effective_port or svc.port}, debug=False, threaded=True)"]
         elif svc.cmd_mode == "uvicorn":
-            cmd = [python_bin, "-c", f"import uvicorn; from app import app; uvicorn.run(app, host='0.0.0.0', port={svc.port}, log_level='warning')"]
+            cmd = [python_bin, "-c", f"import uvicorn; from app import app; uvicorn.run(app, host='0.0.0.0', port={effective_port or svc.port}, log_level='warning')"]
         else:
             cmd = [python_bin, svc.entry_script]
 
@@ -1108,10 +1126,10 @@ def start_service(service_id: str, prefer_exe: bool = True, root_dir: Optional[s
     proc = subprocess.Popen(cmd, **popen_kwargs)
 
     port_ready = False
-    if svc.port:
+    if effective_port:
         for _ in range(18):
             time.sleep(0.25)
-            if _probe_port_and_http(svc.port, timeout=0.25)["tcp_open"]:
+            if _probe_port_and_http(effective_port, timeout=0.25)["tcp_open"]:
                 port_ready = True
                 break
 
@@ -1121,16 +1139,29 @@ def start_service(service_id: str, prefer_exe: bool = True, root_dir: Optional[s
         "service_id": service_id,
         "name": svc.name,
         "pid": proc.pid,
-        "port": svc.port,
+        "port": effective_port,
         "port_ready": port_ready,
-        "message": f"{svc.name} iniciado (PID {proc.pid})" + (f" — Porta {svc.port} {'ONLINE' if port_ready else 'subindo'}" if svc.port else "."),
+        "message": f"{svc.name} iniciado (PID {proc.pid})" + (f" — Porta {effective_port} {'ONLINE' if port_ready else 'subindo'}" if effective_port else "."),
     }
 
 
-def restart_service(service_id: str, force: bool = True, root_dir: Optional[str] = None) -> Dict[str, Any]:
+def restart_service(
+    service_id: str,
+    force: bool = True,
+    root_dir: Optional[str] = None,
+    prefer_exe: bool = True,
+    extra_args: Optional[List[str]] = None,
+    extra_env_override: Optional[Dict[str, str]] = None,
+) -> Dict[str, Any]:
     stop_res = terminate_service(service_id, force=force, root_dir=root_dir)
     time.sleep(0.3)
-    start_res = start_service(service_id, root_dir=root_dir)
+    start_res = start_service(
+        service_id,
+        prefer_exe=prefer_exe,
+        root_dir=root_dir,
+        extra_args=extra_args,
+        extra_env_override=extra_env_override,
+    )
     append_action_log("REINICIAR_SERVICO", service_id, "OK" if start_res.get("ok") else "ERROR", {
         "stop": stop_res.get("killed_count", 0),
         "start_pid": start_res.get("pid"),

@@ -140,7 +140,8 @@ class TestOemCoordinator(unittest.TestCase):
                     return super().close_oem(pids)
 
                 def reopen_oem(self, exe_path, cwd=None):
-                    events.append(("reopen", open(db_file, "rb").read()))
+                    with open(db_file, "rb") as _fh:
+                        events.append(("reopen", _fh.read()))
                     return super().reopen_oem(exe_path, cwd=cwd)
 
             bridge = TrackingBridge()

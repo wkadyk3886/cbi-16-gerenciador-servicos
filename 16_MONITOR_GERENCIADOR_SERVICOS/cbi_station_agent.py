@@ -537,7 +537,8 @@ class StationAgentServer(ThreadingHTTPServer):
             pids = [int(p["pid"]) for p in tree]
             killed = []
             for pid in pids:
-                if svc_core._kill_pid(pid, force=True):
+                ok_kill, _ = svc_core._kill_pid_tree(pid, force=True)
+                if ok_kill:
                     killed.append(pid)
             return 200, {"ok": True, "forced": True, "killed_pids": killed, "reason": body.get("reason")}
         return 400, models.make_error(models.ERR_VALIDATION_ERROR, f"Ação OEM desconhecida: {action}")
@@ -835,7 +836,12 @@ class _StationAgentHandler(BaseHTTPRequestHandler):
             self._send_json(404, models.make_error(models.ERR_VALIDATION_ERROR, "Endpoint não encontrado."))
             return
 
-        # 1. Pré-valida timestamp e caminho antes de gravar bytes em disco
+        # 1. Pré-valida HMAC contra X-CBI-Body-SHA256 declarado ANTES de gravar qualquer byte em disco
+        declared_sha = self.headers.get("X-CBI-Body-SHA256", "").strip().lower()
+        if not self._verify_hmac(declared_sha):
+            return
+
+        # 2. Pré-valida caminho e regras da raiz allowlisted
         qs = urllib.parse.parse_qs(parsed.query)
         root_id = (qs.get("root") or [""])[0]
         rel_path = (qs.get("path") or [""])[0]
@@ -885,11 +891,12 @@ class _StationAgentHandler(BaseHTTPRequestHandler):
             return
 
         stream_sha = h.hexdigest()
-        if not self._verify_hmac(stream_sha):
+        if not hmac.compare_digest(stream_sha, declared_sha):
             try:
                 os.unlink(stage_tmp)
             except OSError:
                 pass
+            self._send_json(403, models.make_error(models.ERR_INVALID_SIGNATURE, "SHA-256 do corpo diverge do cabeçalho assinado."))
             return
 
         if idem:

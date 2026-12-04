@@ -266,6 +266,33 @@ class TestStationAgentAndFiles(unittest.TestCase):
         self.assertEqual(st_bkp, 200, r_bkp)
         self.assertTrue(os.path.isfile(json.loads(r_bkp.decode())["backup_zip"]))
 
+    def test_unauthenticated_upload_rejected_before_staging(self):
+        conn = http.client.HTTPConnection("127.0.0.1", self.agent_port, timeout=3)
+        conn.request("PUT", "/agent/v1/files/upload?root=aux_root&path=evil.bin", body=b"XYZ")
+        resp = conn.getresponse()
+        resp.read()
+        conn.close()
+        self.assertEqual(resp.status, 401)
+        agent_data_files = os.listdir(self.agent.data_dir)
+        self.assertFalse(any(fn.startswith("upload_") and fn.endswith(".tmp") for fn in agent_data_files))
+
+    def test_oem_force_close_requires_confirm_and_calls_kill_tree(self):
+        from unittest import mock
+
+        self.probe.tree = [{"pid": 777, "ppid": 1, "name": "Menu9000.exe", "exe_path": ""}]
+        # Missing confirm / reason -> 400
+        st_bad, _, _ = self._req("POST", "/agent/v1/apps/AP03/oem/force_close", b'{"confirm": true}')
+        self.assertEqual(st_bad, 400)
+
+        with mock.patch.object(agent_mod.svc_core, "_kill_pid_tree", return_value=(True, "killed")) as m_kill:
+            body = json.dumps({"confirm": True, "reason": "Software travado após ensaio"}).encode()
+            st_ok, _, raw_ok = self._req("POST", "/agent/v1/apps/AP03/oem/force_close", body)
+            self.assertEqual(st_ok, 200, raw_ok)
+            data = json.loads(raw_ok.decode())
+            self.assertTrue(data["forced"])
+            self.assertEqual(data["killed_pids"], [777])
+            m_kill.assert_called_once_with(777, force=True)
+
 
 if __name__ == "__main__":
     unittest.main()
